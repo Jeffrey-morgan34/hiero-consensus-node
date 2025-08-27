@@ -30,6 +30,7 @@ import com.swirlds.platform.ApplicationDefinition;
 import com.swirlds.platform.ApplicationDefinitionLoader;
 import com.swirlds.platform.cli.utils.HederaAppUtils;
 import com.swirlds.platform.config.PathsConfig;
+import com.swirlds.platform.event.preconsensus.PcesConfig;
 import com.swirlds.platform.state.SavedStateUtils;
 import com.swirlds.platform.state.service.PlatformStateFacade;
 import com.swirlds.platform.state.snapshot.SavedStateInfo;
@@ -44,6 +45,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -80,6 +84,8 @@ public class CrystalTransplantCommand extends AbstractCommand {
     private NodeId selfId;
     /** The path to the Override network file. */
     private Path networkOverrideFile;
+    /**The timestamp of when the writing of this file began. */
+    private final Instant timestamp;
 
     @CommandLine.Option(
             names = {"-ac", "--auto-confirm"},
@@ -94,6 +100,9 @@ public class CrystalTransplantCommand extends AbstractCommand {
     private SavedStateMetadata stateMetadata;
     private Path targetStateDir;
 
+    public CrystalTransplantCommand(Instant timestamp) {
+        this.timestamp = timestamp;
+    }
     /**
      * Set the path to state to prepare for transplant.
      */
@@ -183,7 +192,24 @@ public class CrystalTransplantCommand extends AbstractCommand {
 
         truncatePCESFilesIfNotAFreezeState();
 
-        copyPCESFilesToCorrectDirectory();
+        final Path sourcePcesDir = this.targetStateDir.resolve(platformContext
+                .getConfiguration()
+                .getConfigData(PcesConfig.class)
+                .databaseDirectory()
+                .resolve(Long.toString(selfId.id())));
+
+        final ZonedDateTime zonedDateTime = timestamp.atZone(ZoneId.systemDefault());
+
+        final Path targetPcesDir = stateConfig.savedStateDirectory().resolve(platformContext
+                .getConfiguration()
+                .getConfigData(PcesConfig.class)
+                .databaseDirectory()
+                .resolve(Long.toString(selfId.id()))
+                .resolve(String.format("%04d", zonedDateTime.getYear()))
+                .resolve(String.format("%02d", zonedDateTime.getMonthValue()))
+                .resolve(String.format("%02d", zonedDateTime.getDayOfMonth())));
+
+        copyPCESFilesToCorrectDirectory(sourcePcesDir, targetPcesDir);
 
         performConfigBump();
 
@@ -312,8 +338,14 @@ public class CrystalTransplantCommand extends AbstractCommand {
         }
     }
 
-    private void copyPCESFilesToCorrectDirectory() {
+    private void copyPCESFilesToCorrectDirectory(final Path sourcePcesDir, final Path targetPcesDir)  {
         requestConfirmation("Copy PCES files to correct directory");
+        try {
+            FileUtils.copyDirectory(sourcePcesDir, targetPcesDir);
+        } catch (IOException e) {
+            System.err.printf("Unable to move PCES files from:%s to:%s. %s %n", sourcePcesDir, targetPcesDir, e);
+            System.exit(RETURN_CODE_PROMPT_NO);
+        }
     }
 
     /**
